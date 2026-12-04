@@ -4,26 +4,28 @@ RMAVD detects vulnerabilities in Python repositories with three agents.
 
 ## Agents
 
-| Agent | Role | Model |
-|---|---|---|
-| Agent 1: Vulnerability Detector | Scans every `.py` file in 40-line chunks (3 context lines) and reports CWE, class, line, snippet, evidence, and confidence as JSON | `qwen2.5-coder:14b` via Ollama |
-| Agent 2: False Positive Reducer | Reviews one finding at a time with ±10 lines of code context, using SOURCE, SINK, NO DEFENSE, and CWE tests | `deepseek-coder-v2:16b` via Ollama |
-| Agent 3: Judge | Rule-based decision, no LLM | none |
+| Agent | Role | Model | Input | Output | Description |
+|---|---|---|---|---|---|
+| **Agent 1: Vulnerability Detector** | Vulnerability detection | `qwen2.5-coder:14b` via Ollama | - Complete file content or file segments<br>- Repository context, including routes, authentication mechanisms, security settings, and helper functions from other files<br>- Pattern/Bandit hints<br>- Repository-level context | - `repo_id`<br>- `file_name`<br>- `line_number`<br>- `cwe`<br>- `vulnerability_class`<br>- `code_snippet`<br>- `evidence`<br>- `source`<br>- `confidence_score`<br>- `origin`<br>- `finding_id`<br>- `evidence_check`<br>- `a1_confidence_raw` | Every file is read whole (complete functions only above 450 lines) with repository context: routes, authentication mechanisms, security settings, helper functions from other files and pattern/Bandit hints; one repository-level pass; a fixed list of 41 classes, each with one CWE; same-family duplicates within 2 lines are merged. Its **evidence tool** checks every finding against the code: a finding without code evidence is kept, marked, and its confidence is lowered to 0.5 |
+| **Agent 2: False Positive Reducer** | False-positive reduction | `deepseek-coder-v2:16b` via Ollama | - Source file content<br>- Agent 1 finding details: `finding_id`, `cwe`, `vulnerability_class`, and `line_number`<br>- Agent 1 evidence<br>- Relevant code context: enclosing function when available, or surrounding lines<br>- Evidence-check warning when `evidence_check` is false | - `finding_id`<br>- `decision` (`real` / `false_positive`)<br>- `confidence_score`<br>- `reason` | Sees the whole enclosing function and writes its reason before its decision; for a finding without code evidence it also receives the result of the Agent 1 tool |
+| **Agent 3: Judge** | Final decision-making | Rule-based, no LLM | - Agent 1 findings, including their confidence scores and code snippets<br>- Agent 2 reviews, including `finding_id`, `decision`, `confidence_score`, and `reason` | - All Agent 1 finding fields<br>- `decision`<br>- `judge_reason`<br>- `a2_decision`<br>- `a2_confidence`<br>- `a2_reason` | When the agents disagree, the finding is kept only if Agent 1 is more confident than Agent 2. A finding whose reported line is not code (empty, comment, import, lone bracket) is rejected |
+
+
+**Prompts:** Agent 1 uses two system prompts (a file-level prompt and a repository-level prompt) and Agent 2 uses one system prompt. Each prompt defines the role, task, rules, a structured chain-of-thought and a JSON output format; the file-level prompt of Agent 1 and the prompt of Agent 2 also include few-shot examples. Agent 3 is rule-based and has no prompt.
 
 ## Dataset
 **RealVuln** 26 intentionally vulnerable Python repositories.
 [Github](https://github.com/kolega-ai/Real-Vuln-Benchmark) | [Huggingface](https://huggingface.co/datasets/Kolega-Dev/RealVuln)
 
-**Matching rule:** a finding matches an entry when the file is the same, the CWE is among the acceptable CWEs of the entry, and the line is within ±10 lines. Each entry is matched only once.
+**Matching rule:** A prediction is a true positive if it is in the same file, its CWE is one of the acceptable CWEs, and its line is within 10 lines of the labelled location; each label is matched once.
 
 ## Repository contents
 
 | File or folder | Description |
 |---|---|
 | `RMAVD.ipynb` | The three agents, Exp1 and Exp2, and the metrics |
-| `RMAVD_analysis.ipynb` | Extended analysis: F2/F3, bootstrap over repositories, error analysis, Judge threshold sensitivity, split-half validation |
 | `core.py` | Functions used by the Streamlit application (agents, matching rule, and metrics) |
-| `app.py` | Streamlit application. Page 1: evaluation dashboard. Page 2: scanner for public GitHub repositories |
+| `app.py` | Streamlit application. Tab 1: evaluation dashboard. Tab 2: scanner for public GitHub repositories |
 | `results/` | Saved results of the experiments |
 | `figs/` | Figures and application screenshots |
 
@@ -43,7 +45,7 @@ RMAVD detects vulnerabilities in Python repositories with three agents.
   </tr>
 </table>
 
-**Fig. 4.** Exp1 versus Exp2: (a) metrics, (b) confusion matrices, (c) confusion matrix components, (d) F1-score per repository, and (e) radar chart.
+**Fig. 1.** Exp1 versus Exp2: (a) metrics, (b) confusion matrices, (c) confusion matrix components, (d) F1-score per repository, and (e) radar chart.
 
 ## Application
 
@@ -62,7 +64,7 @@ RMAVD detects vulnerabilities in Python repositories with three agents.
   </tr>
 </table>
 
-**Fig. 3.** Screenshots of the scanning page of the RMAVD application: Agent 1 only (a)–(c) and all three agents (d)–(f).
+**Fig. 2.** Screenshots of the scanning tab of the RMAVD application: Agent 1 only (a)–(c) and all three agents (d)–(f).
 
 ## Run on Google Colab
 
@@ -74,20 +76,20 @@ RMAVD detects vulnerabilities in Python repositories with three agents.
 
 ## View the saved results (no re-run)
 
-The `results/` folder already contains `exp1_results.json` and `exp2_results.json`.
+The `results/` folder already contains `exp1_results.json`, `exp2_results.json` and `exp2_results_final.json`.
 
-- **App:** run `streamlit run app.py` and open **Data evaluation dashboard**.
-- **Notebook:** run Part 1 to Part 3, skip Experiment 1 and Experiment 2, then run Part 5. On Colab, upload the two files to `/content/results/` first.
+- **App:** run `RESULTS_DIR=results streamlit run app.py` (on Windows PowerShell: `$env:RESULTS_DIR="results"; streamlit run app.py`) and open **Data evaluation dashboard**.
+- **Notebook:** run Part 1 to Part 3, skip Experiment 1 and Experiment 2, then run Part 5. On Colab, upload the result files to `/content/results/` first.
 
 ## Run locally (VS Code)
 
 ```bash
 git clone https://github.com/AmalAljabri/RMAVD.git && cd RMAVD
-pip install streamlit pandas numpy matplotlib requests ollama datasets gitpython jupyter ipykernel
+pip install streamlit pandas numpy matplotlib requests ollama datasets gitpython bandit jupyter ipykernel
 ollama serve   # skip if the Ollama app is already running (use a separate terminal)
 ollama pull qwen2.5-coder:14b
 ollama pull deepseek-coder-v2:16b
-streamlit run app.py
+RESULTS_DIR=results streamlit run app.py
 ```
 
 ## Citation
